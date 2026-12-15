@@ -22,7 +22,7 @@ def append(ctx: Context, filename, text):
 
 def replace(ctx: Context, filename, before, after, limit=None, backup='.bak', flags=''):
     """Replace text in file by sed patterns."""
-    ctx.run(edit.Sed(before, after, filename))
+    ctx.run(edit.Sed(filename).replace(before, after))
 
 
 def temp_dir(ctx: Context, template=None, cleanup=True):

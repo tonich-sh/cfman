@@ -5,62 +5,66 @@ from ..compiler import compiler
 from .file import BasePathCmd
 
 
+def _escape(text):
+    """Escape sed expression delimiters."""
+    return text.replace('/', r'\/')
+
+
+class Replace:
+    __slots__ = ['_pat', '_repl']
+
+    def __init__(self, pattern, replacement):
+        self._pat = pattern
+        self._repl = replacement
+
+    def expression(self):
+        # escape sed delimiters and special replacement chars, the whole
+        # expression is quoted for the shell by the compiler
+        pattern = _escape(self._pat)
+        repl = _escape(self._repl).replace('(', r'\(').replace(')', r'\)')
+        return 's/{}/{}/g'.format(pattern, repl)
+
+
+class Delete:
+    __slots__ = ['_pat']
+
+    def __init__(self, pattern):
+        self._pat = pattern
+
+    def expression(self):
+        return '/{}/d'.format(_escape(self._pat))
+
+
 class Sed(BasePathCmd):
-    __slots__ = ['_pat', '_repl', '_case', '_limit']
+    __slots__ = ['_exprs']
 
-    def __init__(self, pattern, replacement, path=None):
+    def __init__(self, path=None):
         super().__init__('sed', path)
-        self._pat = pattern
-        self._repl = replacement
-        self._limit = None
+        self._exprs = []
 
-    def pattern(self, pattern):
-        self._pat = pattern
+    def replace(self, pattern, replacement):
+        """s/pattern/replacement/g"""
+        self._exprs.append(Replace(pattern, replacement))
         return self
 
-    def repalcement(self, replacement):
-        self._repl = replacement
+    def delete(self, pattern):
+        """/pattern/d"""
+        self._exprs.append(Delete(pattern))
         return self
-
-    # def limit(self, limit):
-    #     self._limit = limit
-    #     return self
 
     @property
     def opts(self):
-        _opts = self._opts
-        # if not self._path:
-        #     _opts.append('-i')
-        return _opts
+        return self._opts
 
 
 @compiler.when(Sed)
 def compile_sed(compiler, cmd, ctx, state):
-    """
-
-    :param compiler:
-    :param cmd:
-    :type cmd: Sed
-    :param ctx:
-    :param state:
-    :return:
-    """
     state.opts.append(quote(cmd.cmd))
     for opt in cmd.opts:
         compiler(opt, ctx, state)
-    pattern = cmd._pat
-    repl = cmd._repl
-    # escape sed delimiters and special replacement chars, the whole
-    # expression is quoted for the shell below
-    for char in "/":
-        pattern = pattern.replace(char, r'\%s' % char)
-        repl = repl.replace(char, r'\%s' % char)
-    for char in "()":
-        repl = repl.replace(char, r'\%s' % char)
-    # if limit:
-    #     limit = r'/%s/ ' % limit
-    expr = 's/{}/{}/g'.format(pattern, repl)
-    state.opts.append(quote(expr))
+    # sed expressions come before the file arguments
+    for expr in cmd._exprs:
+        state.opts.append(quote(expr.expression()))
     if cmd._path:
         state.opts.append('-i')
         state.opts.append(quote(cmd._path))
