@@ -3,12 +3,26 @@ from typing import Optional
 
 from cfman.cmdbuilder.commands import nft
 from cfman.executor.context import Context
-from cfman.joblib.nft import chain_for_rule, chain_matches_rule, has_chain, has_rule
+from cfman.joblib.nft import (
+    chain_for_rule, chain_matches_rule, has_chain, has_rule, has_table,
+    table_for_chain,
+)
+
+
+def _ensure_table(ctx: Context, _table: nft.Table):
+    if not has_table(ctx, _table):
+        assert ctx.run(nft.Nft().add(_table)).ok
 
 
 def _ensure_chain(ctx: Context, _chain: nft.Chain):
-    if not has_chain(ctx, _chain):
-        assert ctx.run(nft.Nft().add(_chain)).ok
+    if has_chain(ctx, _chain):
+        return
+    _ensure_table(ctx, table_for_chain(_chain))
+    assert ctx.run(nft.Nft().add(_chain)).ok
+
+
+def table(ctx: Context, _table: nft.Table):
+    _ensure_table(ctx, _table)
 
 
 def chain(ctx: Context, _chain: nft.Chain):

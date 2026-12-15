@@ -1,7 +1,7 @@
 
 import re
 
-from cfman.cmdbuilder.commands.nft import Chain, Nft, Rule
+from cfman.cmdbuilder.commands.nft import Chain, Nft, Rule, Table
 from cfman.executor.context import Context
 
 
@@ -9,6 +9,10 @@ _HANDLE_RE = re.compile(r'\s+#\s*handle\s+\d+\s*$')
 _QUOTED_RE = re.compile(r'"(?:\\.|[^"\\])*"')
 _COUNTER_RE = re.compile(r'\bcounter\s+packets\s+\d+\s+bytes\s+\d+\b')
 _SIMPLE_STRING_RE = re.compile(r'^[A-Za-z0-9_./:@+-]+$')
+
+
+def table_for_chain(chain: Chain) -> Table:
+    return Table(chain._family, chain._table)
 
 
 def chain_for_rule(rule: Rule) -> Chain:
@@ -76,6 +80,10 @@ def _normalize_rule(text):
             out.append(ch)
             i += 1
     return _normalize_counters(''.join(out).strip())
+
+
+def has_table(ctx: Context, table: Table) -> bool:
+    return ctx.run(Nft().list_table(table)).ok
 
 
 def has_chain(ctx: Context, chain: Chain) -> bool:

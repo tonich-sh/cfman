@@ -6,6 +6,8 @@ from cfman.executor.context import Result
 from cfman.joblib import require
 
 
+TABLE_LIST = "nft 'list table inet filter'"
+TABLE_ADD = "nft 'add table inet filter'"
 CHAIN_LIST = "nft 'list chain inet filter input'"
 CHAIN_ADD = "nft 'add chain inet filter input'"
 RULE_LIST = "nft -n -a 'list chain inet filter input'"
@@ -33,6 +35,29 @@ class FakeContext:
         return result
 
 
+def test_require_nft_table_exists():
+    table = nft.Table('inet', 'filter')
+    ctx = FakeContext([
+        (TABLE_LIST, Result()),
+    ])
+
+    require.nft.table(ctx, table)
+
+    assert ctx.commands == [TABLE_LIST]
+
+
+def test_require_nft_table_creates_missing_table():
+    table = nft.Table('inet', 'filter')
+    ctx = FakeContext([
+        (TABLE_LIST, Result(return_code=1)),
+        (TABLE_ADD, Result()),
+    ])
+
+    require.nft.table(ctx, table)
+
+    assert ctx.commands == [TABLE_LIST, TABLE_ADD]
+
+
 def test_require_nft_chain_exists():
     chain = nft.Chain('inet', 'filter', 'input')
     ctx = FakeContext([
@@ -44,16 +69,31 @@ def test_require_nft_chain_exists():
     assert ctx.commands == [CHAIN_LIST]
 
 
-def test_require_nft_chain_creates_missing_chain():
+def test_require_nft_chain_creates_missing_chain_in_existing_table():
     chain = nft.Chain('inet', 'filter', 'input')
     ctx = FakeContext([
         (CHAIN_LIST, Result(return_code=1)),
+        (TABLE_LIST, Result()),
         (CHAIN_ADD, Result()),
     ])
 
     require.nft.chain(ctx, chain)
 
-    assert ctx.commands == [CHAIN_LIST, CHAIN_ADD]
+    assert ctx.commands == [CHAIN_LIST, TABLE_LIST, CHAIN_ADD]
+
+
+def test_require_nft_chain_creates_missing_chain_and_table():
+    chain = nft.Chain('inet', 'filter', 'input')
+    ctx = FakeContext([
+        (CHAIN_LIST, Result(return_code=1)),
+        (TABLE_LIST, Result(return_code=1)),
+        (TABLE_ADD, Result()),
+        (CHAIN_ADD, Result()),
+    ])
+
+    require.nft.chain(ctx, chain)
+
+    assert ctx.commands == [CHAIN_LIST, TABLE_LIST, TABLE_ADD, CHAIN_ADD]
 
 
 def test_require_nft_chain_creates_base_chain():
@@ -63,6 +103,8 @@ def test_require_nft_chain_creates_base_chain():
     )
     ctx = FakeContext([
         (CHAIN_LIST, Result(return_code=1)),
+        (TABLE_LIST, Result(return_code=1)),
+        (TABLE_ADD, Result()),
         (
             "nft 'add chain inet filter input "
             "{ type filter hook input priority 0; policy accept; }'",
@@ -74,6 +116,8 @@ def test_require_nft_chain_creates_base_chain():
 
     assert ctx.commands == [
         CHAIN_LIST,
+        TABLE_LIST,
+        TABLE_ADD,
         "nft 'add chain inet filter input "
         "{ type filter hook input priority 0; policy accept; }'",
     ]
@@ -118,10 +162,12 @@ def test_require_nft_rule_adds_missing_rule():
     assert ctx.commands == [CHAIN_LIST, RULE_LIST, RULE_ADD]
 
 
-def test_require_nft_rule_creates_missing_chain():
+def test_require_nft_rule_creates_missing_chain_and_table():
     rule = nft.Rule('inet', 'filter', 'input').expr('tcp dport', 22).accept()
     ctx = FakeContext([
         (CHAIN_LIST, Result(return_code=1)),
+        (TABLE_LIST, Result(return_code=1)),
+        (TABLE_ADD, Result()),
         (CHAIN_ADD, Result()),
         (RULE_LIST, Result(stdout=EMPTY_CHAIN)),
         (RULE_ADD, Result()),
@@ -129,7 +175,9 @@ def test_require_nft_rule_creates_missing_chain():
 
     require.nft.rule(ctx, rule)
 
-    assert ctx.commands == [CHAIN_LIST, CHAIN_ADD, RULE_LIST, RULE_ADD]
+    assert ctx.commands == [
+        CHAIN_LIST, TABLE_LIST, TABLE_ADD, CHAIN_ADD, RULE_LIST, RULE_ADD,
+    ]
 
 
 def test_require_nft_rule_creates_base_chain():
@@ -144,6 +192,8 @@ def test_require_nft_rule_creates_base_chain():
     )
     ctx = FakeContext([
         (CHAIN_LIST, Result(return_code=1)),
+        (TABLE_LIST, Result(return_code=1)),
+        (TABLE_ADD, Result()),
         (add_base_chain, Result()),
         (RULE_LIST, Result(stdout=EMPTY_CHAIN)),
         (RULE_ADD, Result()),
@@ -151,7 +201,9 @@ def test_require_nft_rule_creates_base_chain():
 
     require.nft.rule(ctx, rule, chain=chain)
 
-    assert ctx.commands == [CHAIN_LIST, add_base_chain, RULE_LIST, RULE_ADD]
+    assert ctx.commands == [
+        CHAIN_LIST, TABLE_LIST, TABLE_ADD, add_base_chain, RULE_LIST, RULE_ADD,
+    ]
 
 
 def test_require_nft_rule_rejects_mismatched_chain():
