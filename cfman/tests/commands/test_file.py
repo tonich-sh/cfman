@@ -66,7 +66,7 @@ def test_grep():
 def test_sed():
     grep = file.Sed('test1', 'test2', '/tmp/test1')
     s, params = compiler(grep, None)
-    assert s == 'sed \'s/test1/test2/g\' -i /tmp/test1'
+    assert s == 'sed s/test1/test2/g -i /tmp/test1'
 
 
 def test_diff():

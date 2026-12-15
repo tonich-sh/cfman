@@ -15,12 +15,12 @@ def compile_str(compiler, cmd, ctx, state):
 
 @compiler.when(Enum)
 def compile_enum(compiler, cmd, ctx, state):
-    state.opts.append(str(cmd.value))
+    state.opts.append(quote(str(cmd.value)))
 
 
 @compiler.when(Path)
 def compile_path(compiler, cmd, ctx, state):
-    state.opts.append(str(cmd))
+    state.opts.append(quote(str(cmd)))
 
 
 class Opt:
@@ -173,7 +173,7 @@ class Prefix(object):
 
 @compiler.when(Prefix)
 def compile_prefix(compiler, prefix: Prefix, ctx, state):
-    state.opts.append(prefix._prefix)
+    state.opts.append(quote(prefix._prefix))
     compiler(prefix._obj, ctx, state)
 
 

@@ -45,9 +45,8 @@ def compile_su(compiler, cmd: Su, ctx, state):
 
     if cmd._cmd:
         state.opts.append('-c')
-        state.opts.append('"')
-        compiler(cmd._cmd, ctx, state)
-        state.opts.append('"')
+        compiled, _params = compiler(cmd._cmd, ctx)
+        state.opts.append(quote(compiled))
 
     if cmd._login:
         state.opts.append('-l')

@@ -13,7 +13,7 @@ def test_sudo():
 def test_su():
     _su = sudo.Su('www-data').command(Cmd('echo', 'test test'))
     s, params = compiler(_su, None)
-    assert s == 'su -c " echo \'test test\' " www-data'
+    assert s == "su -c 'echo '\"'\"'test test'\"'\"'' www-data"
     _su.shell('/bin/bash')
     s, params = compiler(_su, None)
-    assert s == 'su -s /bin/bash -c " echo \'test test\' " www-data'
+    assert s == "su -s /bin/bash -c 'echo '\"'\"'test test'\"'\"'' www-data"

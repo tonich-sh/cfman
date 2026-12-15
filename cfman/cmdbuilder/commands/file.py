@@ -1,11 +1,10 @@
 
 import enum
-import re
 import os
 from shlex import quote
 from typing import List, Union
 
-from ..compiler import compiler
+from ..compiler import CompileException, compiler
 from ..cmd import Cmd, LongOpt, Opt
 
 
@@ -17,16 +16,44 @@ class ShellPath(object):
         self._path = path
 
 
+GLOB_CHARS = frozenset('*?[]')
+
+
+def quote_glob_path(path: str) -> str:
+    """
+    Quote path for a shell keeping glob characters (*, ?, [ and ]) active.
+
+    Any character valid in a filename is passed literally: literal runs are
+    quoted, glob characters stay unquoted. Shell concatenation of quoted and
+    unquoted parts keeps the whole path a single word.
+    """
+    segs = []
+    for seg in path.split(os.sep):
+        parts = []
+        literal = []
+        for char in seg:
+            if char in GLOB_CHARS:
+                if literal:
+                    parts.append(quote(''.join(literal)))
+                    literal = []
+                parts.append(char)
+            else:
+                literal.append(char)
+        if literal:
+            parts.append(quote(''.join(literal)))
+        segs.append(''.join(parts))
+    return os.sep.join(segs)
+
+
 @compiler.when(ShellPath)
 def compile_shell_path(compiler, cmd, ctx, state):
     path = cmd._path
-    if path.startswith('*'):  # TODO: the same for "?" character ???
+    if '\0' in path:
+        raise CompileException('NUL character in path')
+    # prevent glob results and filenames from being parsed as command options
+    if path.startswith('*') or path.startswith('-'):
         path = '.' + os.sep + path
-    if re.compile(r'[\n]', re.ASCII).search(path):
-        raise Exception('Invalid chars in filename')
-    # TODO: fix all invalid chars https://dwheeler.com/essays/fixing-unix-linux-filenames.html
-    parts = map(lambda x: x.replace(' ', r'\ '), path.split(os.sep))
-    state.opts.append(os.sep.join(parts))
+    state.opts.append(quote_glob_path(path))
 
 
 class BasePathCmd(Cmd):
@@ -363,7 +390,9 @@ def compile_sed(compiler, cmd, ctx, state):
         compiler(opt, ctx, state)
     pattern = cmd._pat
     repl = cmd._repl
-    for char in "/'":
+    # escape sed delimiters and special replacement chars, the whole
+    # expression is quoted for the shell below
+    for char in "/":
         pattern = pattern.replace(char, r'\%s' % char)
         repl = repl.replace(char, r'\%s' % char)
     for char in "()":
@@ -371,7 +400,7 @@ def compile_sed(compiler, cmd, ctx, state):
     # if limit:
     #     limit = r'/%s/ ' % limit
     expr = 's/{}/{}/g'.format(pattern, repl)
-    state.opts.append("'" + expr + "'")
+    state.opts.append(quote(expr))
     if cmd._path:
         state.opts.append('-i')
         state.opts.append(quote(cmd._path))
