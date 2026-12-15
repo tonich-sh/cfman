@@ -7,7 +7,7 @@ from shlex import split
 import pytest
 
 from cfman.cmdbuilder.cmd import Cmd, LongOpt, Prefix
-from cfman.cmdbuilder.commands import file, sudo
+from cfman.cmdbuilder.commands import edit, file, sudo
 from cfman.cmdbuilder.compiler import CompileException, compiler
 
 
@@ -106,7 +106,7 @@ def test_su_command_injection():
 
 
 def test_sed_injection():
-    c = file.Sed("a'; touch /tmp/pwn; '", 'b', '/tmp/test1')
+    c = edit.Sed("a'; touch /tmp/pwn; '", 'b', '/tmp/test1')
     s, params = compiler(c, None)
     argv = split(s)
     # sed, expression, -i, path: the expression stays a single argument
@@ -160,7 +160,7 @@ def test_fuzz_quoting_roundtrip():
         assert split(argv[2]) == ['echo', s]
 
         # sed: the expression must stay a single argument
-        compiled, _params = compiler(file.Sed(s, s, '/tmp/f'), None)
+        compiled, _params = compiler(edit.Sed(s, s, '/tmp/f'), None)
         argv = split(compiled)
         assert argv[0] == 'sed'
         assert argv[2:] == ['-i', '/tmp/f']

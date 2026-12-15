@@ -1,6 +1,6 @@
 
 from ..executor.context import Context
-from ..cmdbuilder.commands import common, file
+from ..cmdbuilder.commands import common, edit, file
 
 FILE_TYPE_SYMLINK = 'symlink'
 
@@ -22,7 +22,7 @@ def append(ctx: Context, filename, text):
 
 def replace(ctx: Context, filename, before, after, limit=None, backup='.bak', flags=''):
     """Replace text in file by sed patterns."""
-    ctx.run(file.Sed(before, after, filename))
+    ctx.run(edit.Sed(before, after, filename))
 
 
 def temp_dir(ctx: Context, template=None, cleanup=True):
