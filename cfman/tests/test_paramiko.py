@@ -1,5 +1,6 @@
 import builtins
 import os
+import pwd
 import sys
 
 import pytest
@@ -64,6 +65,22 @@ class FakeClient(object):
 
     def get_host_keys(self):
         return self.host_keys
+
+
+def local_user():
+    return pwd.getpwuid(os.getuid()).pw_name
+
+
+def test_default_user_is_local_os_user():
+    conn = ParamikoConnection(host='example.com')
+    assert conn.user == local_user()
+
+
+def test_explicit_user_overrides_default():
+    conn = ParamikoConnection(host='root@example.com:2222')
+    assert conn.user == 'root'
+    assert conn.host == 'example.com'
+    assert conn._port == 2222
 
 
 def make_connection(monkeypatch, **kwargs):
@@ -240,7 +257,7 @@ def test_password_prompt_after_key_failure(monkeypatch):
     assert calls[1]['password'] == 'secret'
     assert calls[1]['allow_agent'] is False
     assert calls[1]['look_for_keys'] is False
-    assert prompts == ['Password for root@example.com: ']
+    assert prompts == ['Password for {}@example.com: '.format(local_user())]
 
 
 def test_password_cache_is_per_host_user_port(monkeypatch):
@@ -314,7 +331,7 @@ def test_wrong_password_retries_then_succeeds(monkeypatch):
 
     ParamikoConnection(host='example.com').connect()
 
-    assert prompts[0] == 'Password for root@example.com: '
+    assert prompts[0] == 'Password for {}@example.com: '.format(local_user())
     assert prompts[1].startswith('Permission denied, please try again.')
     assert len(prompts) == 2
     assert calls[-1]['password'] == 'right'
@@ -406,7 +423,7 @@ def test_no_auth_methods_prompts_password(monkeypatch):
     )
 
     ParamikoConnection(host='example.com').connect()
-    assert prompts == ['Password for root@example.com: ']
+    assert prompts == ['Password for {}@example.com: '.format(local_user())]
     assert calls[1]['password'] == 'secret'
 
 

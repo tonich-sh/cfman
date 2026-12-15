@@ -1,6 +1,7 @@
 
 import os
 import sys
+import pwd
 import base64
 import getpass
 import hashlib
@@ -104,7 +105,7 @@ class ParamikoConnection(BaseConnection):
         self._ask_password = kwargs.get('ask_password', False)
 
         self.host = None
-        self.user = 'root'
+        self.user = pwd.getpwuid(os.getuid()).pw_name
         self._port = SSH_PORT
         host = kwargs.get('host')
         if host:
