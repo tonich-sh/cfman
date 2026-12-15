@@ -61,6 +61,7 @@ class Program(object):
         remote_opts = {
             'accept_new_host': global_opts.accept_new_host,
             'forward_agent': global_opts.forward_agent,
+            'ask_password': global_opts.ask_password,
         }
         processes = []
         if self._jobs:
@@ -99,6 +100,7 @@ class Program(object):
         parser.add_argument('-d', '--debug', action='store_true')
         parser.add_argument('-A', '--forward-agent', action='store_true')
         parser.add_argument('--accept-new-host', action='store_true')
+        parser.add_argument('-P', '--ask-password', action='store_true')
         return parser.parse_known_args(args)
 
     @classmethod

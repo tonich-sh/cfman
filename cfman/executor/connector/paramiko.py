@@ -2,6 +2,7 @@
 import os
 import sys
 import base64
+import getpass
 import hashlib
 import select
 import logging
@@ -10,10 +11,38 @@ from typing import Union
 from paramiko.client import SSHClient, MissingHostKeyPolicy, RejectPolicy
 from paramiko.config import SSH_PORT
 from paramiko.agent import AgentRequestHandler
-from paramiko.ssh_exception import SSHException
+from paramiko.ssh_exception import (
+    AuthenticationException,
+    BadAuthenticationType,
+    SSHException,
+)
 from paramiko.transport import ServiceRequestingTransport
 
 from . import BaseConnection
+
+
+MAX_PASSWORD_ATTEMPTS = 3
+_PASSWORD_CACHE = {}
+
+
+def clear_password_cache():
+    _PASSWORD_CACHE.clear()
+
+
+def _is_auth_failure(exc):
+    if isinstance(exc, AuthenticationException):
+        return True
+    return (
+        isinstance(exc, SSHException)
+        and str(exc) == 'No authentication methods available'
+    )
+
+
+def _password_auth_allowed(exc):
+    if isinstance(exc, BadAuthenticationType):
+        allowed = exc.allowed_types or []
+        return 'password' in allowed or 'keyboard-interactive' in allowed
+    return True
 
 
 class AskHostKeyPolicy(MissingHostKeyPolicy):
@@ -72,6 +101,7 @@ class ParamikoConnection(BaseConnection):
         self._ssh: Union[SSHClient, None] = None
         self._accept_new_host = kwargs.get('accept_new_host', False)
         self._forward_agent = kwargs.get('forward_agent', False)
+        self._ask_password = kwargs.get('ask_password', False)
 
         self.host = None
         self.user = 'root'
@@ -88,24 +118,131 @@ class ParamikoConnection(BaseConnection):
                 self._port = int(splitted[0])
         self.host = host
 
-    def connect(self):
-        logging.getLogger('paramiko').setLevel(logging.ERROR)
-        self._ssh = SSHClient()
-        self._ssh.load_system_host_keys()
+    def _new_client(self):
+        ssh = SSHClient()
+        ssh.load_system_host_keys()
         if self._accept_new_host:
-            self._ssh.set_missing_host_key_policy(AskHostKeyPolicy())
+            ssh.set_missing_host_key_policy(AskHostKeyPolicy())
         else:
-            self._ssh.set_missing_host_key_policy(RejectPolicy())
+            ssh.set_missing_host_key_policy(RejectPolicy())
+        return ssh
+
+    def _connect_client(self, ssh, password=None):
         timeout = self._kwargs.get('timeout')
-        self._ssh.connect(
+        kwargs = {
+            'allow_agent': True,
+            'timeout': timeout,
+            'transport_factory': ServiceRequestingTransport,
+        }
+        if password is not None:
+            kwargs.update(
+                password=password,
+                allow_agent=False,
+                look_for_keys=False,
+            )
+        ssh.connect(
             self.host,
             self._port,
             self.user,
-            allow_agent=True,
-            timeout=timeout,
-            transport_factory=ServiceRequestingTransport
-            # disabled_algorithms={'pubkeys': ['rsa-sha2-512', 'rsa-sha2-256']}
+            **kwargs
         )
+
+    def _connect_with_keys(self):
+        self._ssh = self._new_client()
+        try:
+            self._connect_client(self._ssh)
+        except BaseException:
+            self._ssh.close()
+            self._ssh = None
+            raise
+
+    def _connect_with_password(self, password, cache_key):
+        self._ssh = self._new_client()
+        try:
+            self._connect_client(self._ssh, password=password)
+        except BaseException:
+            self._ssh.close()
+            self._ssh = None
+            raise
+        _PASSWORD_CACHE[cache_key] = password
+
+    def _password_prompt(self, retry=False):
+        host = self.host
+        if self._port != SSH_PORT:
+            host = '{}:{}'.format(host, self._port)
+        target = '{}@{}'.format(self.user, host)
+        if retry:
+            return (
+                'Permission denied, please try again.\n'
+                'Password for {}: '.format(target)
+            )
+        return 'Password for {}: '.format(target)
+
+    def connect(self):
+        logging.getLogger('paramiko').setLevel(logging.ERROR)
+        cache_key = (self.user, self.host, self._port)
+        if self._ask_password:
+            if not sys.stdin.isatty():
+                raise SSHException(
+                    'Cannot ask password for {}@{}: stdin is not a '
+                    'terminal'.format(self.user, self.host)
+                )
+            password = _PASSWORD_CACHE.get(cache_key)
+            if password is not None:
+                try:
+                    self._connect_with_password(password, cache_key)
+                    return
+                except AuthenticationException as exc:
+                    _PASSWORD_CACHE.pop(cache_key, None)
+                    if not _password_auth_allowed(exc):
+                        raise
+            for attempt in range(MAX_PASSWORD_ATTEMPTS):
+                password = getpass.getpass(
+                    self._password_prompt(retry=attempt > 0)
+                )
+                try:
+                    self._connect_with_password(password, cache_key)
+                    return
+                except AuthenticationException as exc:
+                    if (
+                        attempt + 1 >= MAX_PASSWORD_ATTEMPTS
+                        or not _password_auth_allowed(exc)
+                    ):
+                        raise
+            return
+
+        try:
+            self._connect_with_keys()
+            return
+        except SSHException as exc:
+            if not _is_auth_failure(exc) or not _password_auth_allowed(exc):
+                raise
+            if not sys.stdin.isatty():
+                raise
+
+        password = _PASSWORD_CACHE.get(cache_key)
+        if password is not None:
+            try:
+                self._connect_with_password(password, cache_key)
+                return
+            except AuthenticationException as exc:
+                if not _password_auth_allowed(exc) or not sys.stdin.isatty():
+                    raise
+                _PASSWORD_CACHE.pop(cache_key, None)
+
+        for attempt in range(MAX_PASSWORD_ATTEMPTS):
+            password = getpass.getpass(
+                self._password_prompt(retry=attempt > 0)
+            )
+            try:
+                self._connect_with_password(password, cache_key)
+                return
+            except AuthenticationException as exc:
+                if (
+                    attempt + 1 >= MAX_PASSWORD_ATTEMPTS
+                    or not _password_auth_allowed(exc)
+                ):
+                    raise
 
     def close(self):
         pass
