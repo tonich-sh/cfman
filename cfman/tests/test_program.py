@@ -7,6 +7,18 @@ def test_parse_global_opts():
     program = Program()
     opts, tail = program.parse_global_opts(*['--hosts', 'root@deploy,root@test'])
     assert opts.hosts == 'root@deploy,root@test'
+    assert opts.accept_new_host is False
+    assert opts.forward_agent is False
+
+
+def test_parse_global_opts_security_flags():
+    program = Program()
+    opts, tail = program.parse_global_opts(
+        '--accept-new-host', '-A', '--hosts', 'example.com'
+    )
+    assert opts.accept_new_host is True
+    assert opts.forward_agent is True
+    assert opts.hosts == 'example.com'
 
 
 def test_parse_job_opts():

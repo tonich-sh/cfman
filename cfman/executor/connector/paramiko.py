@@ -1,15 +1,68 @@
 
 import os
+import sys
+import base64
+import hashlib
 import select
 import logging
 from typing import Union
 
-from paramiko.client import SSHClient, AutoAddPolicy
+from paramiko.client import SSHClient, MissingHostKeyPolicy, RejectPolicy
 from paramiko.config import SSH_PORT
 from paramiko.agent import AgentRequestHandler
+from paramiko.ssh_exception import SSHException
 from paramiko.transport import ServiceRequestingTransport
 
 from . import BaseConnection
+
+
+class AskHostKeyPolicy(MissingHostKeyPolicy):
+    """Ask operator to accept unknown host key and save it to known_hosts."""
+
+    def __init__(self, known_hosts=None):
+        if known_hosts is None:
+            known_hosts = os.path.expanduser('~/.ssh/known_hosts')
+        self.known_hosts = known_hosts
+
+    def missing_host_key(self, client, hostname, key):
+        if not sys.stdin.isatty():
+            raise SSHException(
+                "Server {!r} not found in known_hosts and stdin is not a "
+                "terminal; add its key to known_hosts or run interactively "
+                "with --accept-new-host".format(hostname)
+            )
+        digest = hashlib.sha256(key.asbytes()).digest()
+        fingerprint = 'SHA256:' + base64.b64encode(digest).decode().rstrip('=')
+        answer = input(
+            "The authenticity of host {!r} can't be established.\n"
+            "{} key fingerprint is {}.\n"
+            "Are you sure you want to continue connecting (yes/no)? ".format(
+                hostname, key.get_name(), fingerprint
+            )
+        )
+        if answer.strip().lower() not in ('yes', 'y'):
+            raise SSHException(
+                "Host key for {!r} rejected".format(hostname)
+            )
+        self.save_host_key(client, hostname, key)
+
+    def save_host_key(self, client, hostname, key):
+        client.get_host_keys().add(hostname, key.get_name(), key)
+        directory = os.path.dirname(self.known_hosts)
+        if directory:
+            os.makedirs(directory, mode=0o700, exist_ok=True)
+        line = '{} {} {}\n'.format(
+            hostname, key.get_name(), key.get_base64()
+        )
+        fd = os.open(
+            self.known_hosts,
+            os.O_WRONLY | os.O_APPEND | os.O_CREAT,
+            0o600,
+        )
+        try:
+            os.write(fd, line.encode())
+        finally:
+            os.close(fd)
 
 
 class ParamikoConnection(BaseConnection):
@@ -17,6 +70,8 @@ class ParamikoConnection(BaseConnection):
     def __init__(self, **kwargs):
         self._kwargs = kwargs
         self._ssh: Union[SSHClient, None] = None
+        self._accept_new_host = kwargs.get('accept_new_host', False)
+        self._forward_agent = kwargs.get('forward_agent', False)
 
         self.host = None
         self.user = 'root'
@@ -36,8 +91,11 @@ class ParamikoConnection(BaseConnection):
     def connect(self):
         logging.getLogger('paramiko').setLevel(logging.ERROR)
         self._ssh = SSHClient()
-        self._ssh.set_missing_host_key_policy(AutoAddPolicy())
         self._ssh.load_system_host_keys()
+        if self._accept_new_host:
+            self._ssh.set_missing_host_key_policy(AskHostKeyPolicy())
+        else:
+            self._ssh.set_missing_host_key_policy(RejectPolicy())
         timeout = self._kwargs.get('timeout')
         self._ssh.connect(
             self.host,
@@ -58,7 +116,8 @@ class ParamikoConnection(BaseConnection):
     def exec_command(self, cmd):
         transport = self._ssh.get_transport()
         ch = transport.open_session()
-        AgentRequestHandler(ch)
+        if self._forward_agent:
+            AgentRequestHandler(ch)
         ch.exec_command(cmd)
 
         stdin = ''

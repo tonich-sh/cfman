@@ -58,6 +58,10 @@ class Program(object):
             # TODO: parse job params here?
             self._jobs.append((_job, job_params))
         # TODO: context factory by host type (ssh://root@test, localhost)
+        remote_opts = {
+            'accept_new_host': global_opts.accept_new_host,
+            'forward_agent': global_opts.forward_agent,
+        }
         processes = []
         if self._jobs:
             for _job, job_params in self._jobs:
@@ -65,7 +69,7 @@ class Program(object):
                     if host == 'localhost':
                         ctx = Local()
                     else:
-                        ctx = Remote(host)
+                        ctx = Remote(host, **remote_opts)
                     p = threading.Thread(target=_job, args=[ctx] + job_params, daemon=True)
                     processes.append(p)
                     p.start()
@@ -93,6 +97,8 @@ class Program(object):
         parser = ArgumentParser()
         parser.add_argument('-H', '--hosts')
         parser.add_argument('-d', '--debug', action='store_true')
+        parser.add_argument('-A', '--forward-agent', action='store_true')
+        parser.add_argument('--accept-new-host', action='store_true')
         return parser.parse_known_args(args)
 
     @classmethod
