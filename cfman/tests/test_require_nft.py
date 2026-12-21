@@ -290,3 +290,62 @@ def test_has_rule_preserves_counter_text_in_comment():
     from cfman.joblib.nft import has_rule
 
     assert has_rule(ctx, rule)
+
+
+@pytest.mark.parametrize('named, numeric', [
+    ('ct state related,established accept', 'ct state 0x2,0x4 accept'),
+    ('ct state invalid drop', 'ct state 0x00000001 drop'),
+    ('ct state { new, established } accept', 'ct state { 0x2, 0x8 } accept'),
+    ('ct status dnat oifname "br-*" accept', 'ct status 0x20 oifname "br-*" accept'),
+    ('meta nfproto ipv4 udp sport 67 accept', 'meta nfproto 2 udp sport 67 accept'),
+    ('meta nfproto ipv6 meta l4proto tcp accept', 'meta nfproto 10 meta l4proto 6 accept'),
+    ('ip protocol { ah, esp } accept', 'ip protocol { 50, 51 } accept'),
+    ('ip6 nexthdr != esp drop', 'ip6 nexthdr != 50 drop'),
+    ('icmp type { echo-request, destination-unreachable } accept', 'icmp type { 3, 8 } accept'),
+    ('icmpv6 type echo-request accept', 'icmpv6 type 128 accept'),
+    ('ip6 hoplimit 255 icmpv6 type nd-router-advert accept', 'ip6 hoplimit 255 icmpv6 type 134 accept'),
+    ('icmpv6 type { mld-listener-done, 143 } accept', 'icmpv6 type { 132, 143 } accept'),
+])
+def test_require_nft_matches_numeric_output(named, numeric):
+    rule = nft.Rule('inet', 'filter', 'input').raw(named)
+    ctx = FakeContext([
+        (CHAIN_LIST, Result()),
+        (RULE_LIST, Result(stdout=f'  {numeric} # handle 42\n')),
+    ])
+
+    require.nft.rule(ctx, rule)
+    assert ctx.commands == [CHAIN_LIST, RULE_LIST]
+
+
+@pytest.mark.parametrize('wanted, existing', [
+    ('ct status snat accept', 'ct status 0x20 accept'),
+    ('ct state new accept', 'ct state 0x2 accept'),
+    ('ct state established,related accept', 'ct state { 0x2, 0x4 } accept'),
+    ('icmp type echo-request accept', 'icmp type 128 accept'),
+    ('icmpv6 type echo-request accept', 'icmpv6 type 8 accept'),
+    ('ip protocol esp accept', 'ip protocol != 50 accept'),
+    ('ip protocol { esp, ah } accept', 'ip protocol { 50, 6 } accept'),
+    ('ip protocol unknown accept', 'ip protocol 0 accept'),
+    ('iifname "esp" accept', 'iifname "50" accept'),
+    ('accept comment "ct state new"', 'accept comment "ct state 0x8"'),
+    ('log prefix "ip protocol esp"', 'log prefix "ip protocol 50"'),
+])
+def test_has_rule_keeps_distinct_expressions(wanted, existing):
+    from cfman.joblib.nft import has_rule
+
+    rule = nft.Rule('inet', 'filter', 'input').raw(wanted)
+    ctx = FakeContext([(RULE_LIST, Result(stdout=existing))])
+    assert not has_rule(ctx, rule)
+
+
+def test_require_nft_adds_original_symbolic_rule():
+    rule = nft.Rule('inet', 'filter', 'input').expr('ip protocol', ['esp', 'ah']).accept()
+    add = "nft 'add rule inet filter input ip protocol { esp, ah } accept'"
+    ctx = FakeContext([
+        (CHAIN_LIST, Result()),
+        (RULE_LIST, Result(stdout='ip protocol { 6, 17 } accept')),
+        (add, Result()),
+    ])
+
+    require.nft.rule(ctx, rule)
+    assert ctx.commands == [CHAIN_LIST, RULE_LIST, add]

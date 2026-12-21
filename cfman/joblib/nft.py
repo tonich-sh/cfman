@@ -6,9 +6,71 @@ from cfman.executor.context import Context
 
 
 _HANDLE_RE = re.compile(r'\s+#\s*handle\s+\d+\s*$')
-_QUOTED_RE = re.compile(r'"(?:\\.|[^"\\])*"')
+# Keep quoted tokens in the odd slots of re.split.
+_QUOTED_RE = re.compile(r'("(?:\\.|[^"\\])*")')
 _COUNTER_RE = re.compile(r'\bcounter\s+packets\s+\d+\s+bytes\s+\d+\b')
 _SIMPLE_STRING_RE = re.compile(r'^[A-Za-z0-9_./:@+-]+$')
+
+
+# nft -n prints symbolic values as numbers, including hexadecimal ct flags.
+# The same name can denote different numbers for different selectors.
+_PROTOCOLS = {
+    'icmp': 1, 'igmp': 2, 'tcp': 6, 'udp': 17, 'gre': 47, 'esp': 50,
+    'ah': 51, 'ipv6-icmp': 58, 'icmpv6': 58, 'sctp': 132,
+}
+_SYMBOLS = {
+    'ct state': {'invalid': 1, 'established': 2, 'related': 4, 'new': 8, 'untracked': 64},
+    'ct status': {
+        'expected': 1, 'seen-reply': 2, 'assured': 4, 'confirmed': 8,
+        'snat': 16, 'dnat': 32, 'dying': 512,
+    },
+    'meta nfproto': {'ipv4': 2, 'ipv6': 10},
+    'ip protocol': _PROTOCOLS,
+    'ip6 nexthdr': _PROTOCOLS,
+    'meta l4proto': _PROTOCOLS,
+    'icmp type': {
+        'echo-reply': 0, 'destination-unreachable': 3, 'source-quench': 4,
+        'redirect': 5, 'echo-request': 8, 'router-advertisement': 9,
+        'router-solicitation': 10, 'time-exceeded': 11, 'parameter-problem': 12,
+        'timestamp-request': 13, 'timestamp-reply': 14, 'info-request': 15,
+        'info-reply': 16, 'address-mask-request': 17, 'address-mask-reply': 18,
+    },
+    'icmpv6 type': {
+        'destination-unreachable': 1, 'packet-too-big': 2, 'time-exceeded': 3,
+        'parameter-problem': 4, 'echo-request': 128, 'echo-reply': 129,
+        'mld-listener-query': 130, 'mld-listener-report': 131,
+        'mld-listener-done': 132, 'mld-listener-reduction': 132,
+        'nd-router-solicit': 133, 'nd-router-advert': 134,
+        'nd-neighbor-solicit': 135, 'nd-neighbor-advert': 136,
+        'nd-redirect': 137, 'router-renumbering': 138, 'ind-neighbor-solicit': 141,
+        'ind-neighbor-advert': 142, 'mld2-listener-report': 143,
+    },
+}
+_VALUES = r'[\w-]+(?:,\s*[\w-]+)*'
+_SYMBOL_EXPR = re.compile(
+    r'(?<!\S)(' + '|'.join(map(re.escape, _SYMBOLS)) + r') '
+    r'((?:!= |== )?)(\{\s*' + _VALUES + r'\s*\}|' + _VALUES + r')(?=\s|$)'
+)
+
+
+def _normalize_symbols(match):
+    selector, operator, values = match.groups()
+    symbols = _SYMBOLS[selector]
+    numbers = []
+    for value in values.strip('{} ').split(','):
+        value = value.strip()
+        if value in symbols:
+            numbers.append(symbols[value])
+        else:
+            try:
+                numbers.append(int(value, 0))
+            except ValueError:
+                return match.group()
+    # Anonymous sets and comma-separated flag lists have distinct syntax.
+    normalized = ','.join(map(str, sorted(numbers)))
+    if values.startswith('{'):
+        normalized = '{' + normalized + '}'
+    return selector + ' ' + operator + normalized
 
 
 def table_for_chain(chain: Chain) -> Table:
@@ -31,10 +93,11 @@ def _strip_handle(line):
     return _HANDLE_RE.sub('', line)
 
 
-def _normalize_counters(text):
+def _normalize_expressions(text):
     parts = _QUOTED_RE.split(text)
     for index in range(0, len(parts), 2):
-        parts[index] = _COUNTER_RE.sub('counter', parts[index])
+        part = _COUNTER_RE.sub('counter', parts[index])
+        parts[index] = _SYMBOL_EXPR.sub(_normalize_symbols, part)
     return ''.join(parts)
 
 
@@ -79,7 +142,7 @@ def _normalize_rule(text):
             pending_space = False
             out.append(ch)
             i += 1
-    return _normalize_counters(''.join(out).strip())
+    return _normalize_expressions(''.join(out).strip())
 
 
 def has_table(ctx: Context, table: Table) -> bool:

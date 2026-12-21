@@ -9,6 +9,23 @@ from ..cmd import Cmd, LongOpt
 
 FAMILIES = frozenset(['ip', 'ip6', 'inet', 'arp', 'bridge', 'netdev'])
 
+# Fixed ports keep rules independent of the target's /etc/services.
+PORT_SSH = 22
+PORT_DHCP_SERVER = 67
+PORT_DHCP_CLIENT = 68
+PORT_HTTP = 80
+PORT_NTP = 123
+PORT_HTTPS = 443
+PORT_DHCPV6_CLIENT = 546
+PORT_DHCPV6_SERVER = 547
+PORT_DOCKER_TLS = 2376
+PORT_SWARM_MANAGER = 2377
+PORT_VXLAN = 4789
+PORT_SWARM_GOSSIP = 7946
+PORT_DOCKER_METRICS = 9323
+
+ND_HOP_LIMIT = 255
+
 _IDENT_RE = re.compile(r'^[A-Za-z][A-Za-z0-9_./-]*$')
 _SAFE_VALUE_RE = re.compile(r'^[A-Za-z0-9_./:@+-]+$')
 
